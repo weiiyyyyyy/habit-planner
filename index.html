@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#3d4249">
+<title>規律｜一週排程與打卡</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500&family=Noto+Serif+TC:wght@600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap"><h1 id="title">今天</h1><span id="sub"></span></div>
+</header>
+
+<main class="wrap">
+  <!-- 今天：打卡 -->
+  <section id="v-today" class="view">
+    <div class="daypick" id="daypick"></div>
+    <div class="hero">
+      <div class="ring" id="ring"></div>
+      <div><p class="big" id="streak"></p><p class="mute" id="streakNote">每天完成 80% 以上的習慣就算一天</p></div>
+    </div>
+    <div class="chips" id="chips"></div>
+    <ol class="tl" id="tl"></ol>
+  </section>
+
+  <!-- 本週排程 -->
+  <section id="v-week" class="view" hidden>
+    <div class="legend" id="legend"></div>
+    <div class="gridscroll"><div class="grid" id="grid"></div></div>
+    <h2 id="headline">本週達成狀況</h2>
+    <div class="rows" id="rows"></div>
+    <p class="mute" id="free"></p>
+    <div class="warn" id="warn"></div>
+  </section>
+
+  <!-- 每週回顧 -->
+  <section id="v-review" class="view" hidden>
+    <div class="weeknav"><button class="ghost" id="prevW" aria-label="上一週">‹</button><strong id="wlabel"></strong><button class="ghost" id="nextW" aria-label="下一週">›</button></div>
+    <h2 id="rvHead"></h2>
+    <div class="rows" id="rvRows"></div>
+    <h3>每天完成率</h3>
+    <div class="days7" id="rvDays"></div>
+    <p class="insight" id="rvInsight"></p>
+  </section>
+
+  <!-- 設定 -->
+  <section id="v-settings" class="view" hidden>
+    <!-- 改設定時即時更新的一週縮圖；點標題可以收合 -->
+    <details class="pv" id="pv" open>
+      <summary><span id="pvHead" aria-live="polite"></span></summary>
+      <div class="pvgrid" id="pvGrid" role="img" aria-label="一週排程預覽"></div>
+      <div class="pvgoals" id="pvGoals"></div>
+    </details>
+    <div class="cards">
+      <div class="card">
+        <h3>我的班表</h3>
+        <p class="note">勾選有上班的日子，填上下班時間。</p>
+        <div id="sh"></div>
+        <button class="ghost" id="shall">把第一個班套用到所有上班日</button>
+        <div class="f"><label for="buf">上班前預留</label><select id="buf"><option value="0">不用</option><option value="30">30 分鐘</option><option value="60">1 小時</option></select></div>
+        <div class="f"><label for="wake">最早開始</label><input type="time" id="wake" step="1800"></div>
+        <label class="chk"><input type="checkbox" id="lunch">保留 12:00–13:00 午餐</label>
+      </div>
+      <div class="card">
+        <h3>每週目標</h3>
+        <div class="f"><label for="lab">實驗室（小時）</label><input type="number" id="lab" min="0" max="60"></div>
+        <div class="f"><label for="study">課業讀書（小時）</label><input type="number" id="study" min="0" max="40"></div>
+        <div class="f"><label for="gymN">健身（次）</label><input type="number" id="gymN" min="0" max="7"></div>
+        <div class="f"><label for="gymL">每次（小時）</label><select id="gymL"><option>1</option><option>1.5</option><option>2</option></select></div>
+        <div class="f"><label for="ballN">打球（次）</label><input type="number" id="ballN" min="0" max="7"></div>
+        <div class="f"><label for="ballL">每次（小時）</label><select id="ballL"><option>1.5</option><option>2</option><option>2.5</option><option>3</option></select></div>
+      </div>
+      <div class="card">
+        <h3>課表</h3>
+        <p class="note">預設是範例課表，換成你這學期的課。</p>
+        <div id="cls"></div>
+        <button class="ghost" id="addc">＋ 新增一堂課</button>
+      </div>
+      <div class="card">
+        <h3>備份</h3>
+        <p class="note">資料只存在這支手機的瀏覽器裡。換手機或清除瀏覽器資料前，先匯出備份。</p>
+        <div class="btns"><button class="ghost" id="exp">匯出備份</button><label class="ghost filebtn">匯入備份<input type="file" id="imp" accept="application/json"></label></div>
+        <p class="note" id="bkMsg"></p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<nav class="tabs" id="tabs">
+  <a href="#today" data-v="today">今天</a>
+  <a href="#week" data-v="week">本週</a>
+  <a href="#review" data-v="review">回顧</a>
+  <a href="#settings" data-v="settings">設定</a>
+</nav>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

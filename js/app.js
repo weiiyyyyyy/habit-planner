@@ -1,0 +1,252 @@
+import { DAYS, S, N, HABITS, TYPES, DEFAULT_SETTINGS, fmt, plan } from './planner.js';
+import {
+  loadSettings, saveSettings, getDay, refreshToday, setStatus, streak, weekReview,
+  today, addDays, wd, mondayOf, dateKey, exportData, importData,
+} from './store.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const RH = 18; // 週曆每半小時的高度（px）
+
+let st = loadSettings();
+let res = plan(st);
+let dayOffset = 0;   // 今天分頁：0 今天、-1 昨天、-2 前天
+let weekOffset = 0;  // 回顧分頁：0 本週
+
+getDay(today(), res, true); // 今天第一次打開就存下快照
+
+// ---------- 分頁 ----------
+const VIEWS = { today: '今天', week: '本週排程', review: '每週回顧', settings: '設定' };
+function route() {
+  const v = VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'today';
+  for (const k of Object.keys(VIEWS)) $('v-' + k).hidden = k !== v;
+  document.querySelectorAll('.tabs a').forEach((a) => { if (a.dataset.v === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $('title').textContent = VIEWS[v];
+  const t = today();
+  $('sub').textContent = `${t.getMonth() + 1}/${t.getDate()} 週${DAYS[wd(t)]}`;
+  ({ today: renderToday, week: renderWeek, review: renderReview, settings: renderPreview })[v]();
+  window.scrollTo(0, 0);
+}
+addEventListener('hashchange', route);
+
+// ---------- 今天 ----------
+function renderToday() {
+  const labels = ['前天', '昨天', '今天'];
+  $('daypick').innerHTML = labels.map((l, i) => `<button class="ghost" data-off="${i - 2}" aria-pressed="${dayOffset === i - 2}">${l}</button>`).join('');
+
+  const d = addDays(today(), dayOffset);
+  const day = getDay(d, res, true);
+  const total = day.blocks.length;
+  const done = day.blocks.filter((b) => day.log[b.key] === 'done').length;
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  $('ring').style.background = `conic-gradient(var(--study) ${pct * 3.6}deg, var(--soft) 0)`;
+  $('ring').innerHTML = `<span>${total ? done + '/' + total : '—'}</span>`;
+
+  const s = streak(res);
+  $('streak').textContent = s ? `已經連續 ${s} 天` : '今天開始第一天';
+  $('chips').innerHTML = HABITS.map((h) => {
+    const n = streak(res, h);
+    return `<span class="chip"><i style="background:${TYPES[h].color}"></i>${TYPES[h].name} ${n} 天</span>`;
+  }).join('');
+
+  // 當天完整時間軸：習慣可打卡，固定行程只顯示
+  const fixed = res.bl.filter((b) => b.d === wd(d) && ['cls', 'work'].includes(b.ty)).map((b) => ({ ...b, fixed: true }));
+  const items = [...day.blocks, ...fixed].sort((x, y) => x.a - y.a);
+  $('tl').innerHTML = items.length ? items.map((b) => {
+    const color = TYPES[b.ty]?.color || 'var(--soft)';
+    const time = `${fmt(b.a)}–${fmt(b.b)}`;
+    if (b.fixed) return `<li class="fixed"><i style="background:${color}"></i><div><div class="t">${time}</div><div class="n">${esc(b.lb)}</div></div><span></span></li>`;
+    const stt = day.log[b.key] || '';
+    return `<li class="${stt}"><i style="background:${color}"></i><div><div class="t">${time}</div><div class="n">${esc(b.lb)}</div></div>
+      <div class="acts"><button class="ghost ok" data-k="${esc(b.key)}" data-s="done" aria-pressed="${stt === 'done'}">完成</button><button class="ghost no" data-k="${esc(b.key)}" data-s="skip" aria-pressed="${stt === 'skip'}">跳過</button></div></li>`;
+  }).join('') : '<li class="empty fixed">這天沒有排行程，好好休息。</li>';
+}
+$('daypick').addEventListener('click', (e) => {
+  const o = e.target.dataset.off;
+  if (o === undefined) return;
+  dayOffset = +o;
+  renderToday();
+});
+$('tl').addEventListener('click', (e) => {
+  const { k, s } = e.target.dataset;
+  if (!k) return;
+  setStatus(addDays(today(), dayOffset), k, s, res);
+  renderToday();
+});
+
+// 每個習慣的目標與實際排進的量，本週頁和設定頁預覽共用
+function goalList() {
+  const hour = (k, goal) => ({ k, got: res.tot[k] || 0, goal, unit: '小時' });
+  const times = (k, got, goal) => ({ k, got, goal, unit: '次' });
+  return [hour('lab', st.lab), hour('study', st.study), times('gym', res.gd.length, st.gymN), times('ball', res.bd.length, st.ballN)]
+    .map((g) => ({ ...g, ok: g.got >= g.goal - 1e-9 }));
+}
+const goalHeadline = (goals) => (goals.every((g) => g.ok) ? '目標全部排得進去' : '有目標排不下');
+
+// ---------- 本週排程 ----------
+function renderWeek() {
+  $('legend').innerHTML = Object.values(TYPES).map((t) => `<span><i style="background:${t.color}"></i>${t.name}</span>`).join('');
+  const tw = wd(today());
+  let h = '<div class="dh"></div>' + DAYS.map((d, i) => `<div class="dh ${i === tw ? 'now' : ''}">週${d}<small>${st.sh[i].on ? esc(st.sh[i].a) + '–' + esc(st.sh[i].b) : '沒班'}</small></div>`).join('');
+  h += `<div class="times" style="height:${N * RH}px">${Array.from({ length: N / 2 }, (_, k) => `<span style="top:${k * 2 * RH}px">${S + k}</span>`).join('')}</div>`;
+  for (let d = 0; d < 7; d++) {
+    h += `<div class="col" style="height:${N * RH}px">` + res.bl.filter((b) => b.d === d).map((b) => {
+      const tall = b.b - b.a >= 3;
+      return `<div class="b ${b.ty}" style="top:${b.a * RH + 1}px;height:${(b.b - b.a) * RH - 2}px">${b.lb ? `<b>${esc(b.lb)}</b>` : ''}${tall && b.lb ? fmt(b.a) + '–' + fmt(b.b) : ''}</div>`;
+    }).join('') + '</div>';
+  }
+  $('grid').innerHTML = h;
+
+  const goals = goalList();
+  $('rows').innerHTML = goals.map(({ k, got, goal, unit }) => {
+    const p = goal ? Math.min(100, (got / goal) * 100) : 100;
+    return `<div class="row"><span>${TYPES[k].name}</span><div class="bar"><i style="width:${p}%;background:${TYPES[k].color}"></i></div><span class="v">${got} / ${goal} ${unit}</span></div>`;
+  }).join('');
+  $('headline').textContent = goalHeadline(goals);
+  $('free').textContent = `排完後每週還剩 ${res.free} 小時空檔。上課 ${res.tot.cls || 0} 小時、打工 ${res.tot.work || 0} 小時。`;
+  const w = [];
+  if (res.miss.lab > 0) w.push(`實驗室還差 ${res.miss.lab} 小時：可以把「最早開始」提早，或減少讀書時數。`);
+  if (res.miss.study > 0) w.push(`課業讀書還差 ${res.miss.study} 小時。`);
+  if (res.gd.length < st.gymN) w.push(`健身只排進 ${res.gd.length} 次。`);
+  if (res.bd.length < st.ballN) w.push(`打球只排進 ${res.bd.length} 次。`);
+  if (res.gd.some((d) => res.bd.includes(d))) w.push('有一天同時排了健身和打球，可能太累。');
+  $('warn').textContent = w.join(' ');
+}
+
+// ---------- 每週回顧 ----------
+function renderReview() {
+  const mon = addDays(mondayOf(today()), weekOffset * 7);
+  const sun = addDays(mon, 6);
+  $('wlabel').textContent = `${mon.getMonth() + 1}/${mon.getDate()} – ${sun.getMonth() + 1}/${sun.getDate()}${weekOffset === 0 ? '（本週）' : ''}`;
+  $('nextW').disabled = weekOffset >= 0;
+
+  const r = weekReview(mon, res);
+  let P = 0, D = 0;
+  $('rvRows').innerHTML = HABITS.map((h) => {
+    const x = r.rows[h];
+    P += x.plan; D += x.done;
+    const p = x.plan ? Math.min(100, (x.done / x.plan) * 100) : 0;
+    return `<div class="row"><span>${TYPES[h].name}</span><div class="bar"><i style="width:${p}%;background:${TYPES[h].color}"></i></div><span class="v">${x.done} / ${x.plan} 小時</span></div>`;
+  }).join('');
+  $('rvHead').textContent = P ? `完成了計畫的 ${Math.round((D / P) * 100)}%` : '這週還沒有紀錄';
+
+  $('rvDays').innerHTML = r.perDay.map((v, i) =>
+    v === null ? `<div class="na"><i></i>${DAYS[i]}</div>`
+      : `<div><span>${Math.round(v * 100)}%</span><i style="height:${Math.max(4, v * 90)}px"></i>${DAYS[i]}</div>`).join('');
+
+  // 一句話的觀察：最常跳過的、完成率最低的
+  const tips = [];
+  const low = HABITS.filter((h) => r.rows[h].plan > 0).sort((a, b) => r.rows[a].done / r.rows[a].plan - r.rows[b].done / r.rows[b].plan)[0];
+  if (low && r.rows[low].done < r.rows[low].plan) tips.push(`${TYPES[low].name}完成率最低（${r.rows[low].done}/${r.rows[low].plan} 小時）。如果常常排不到，可以到設定把目標調小一點，先求穩定再加量。`);
+  const skipMost = HABITS.slice().sort((a, b) => r.rows[b].skip - r.rows[a].skip)[0];
+  if (r.rows[skipMost].skip >= 2) tips.push(`這週跳過了 ${r.rows[skipMost].skip} 次${TYPES[skipMost].name}，看看是不是排的時段不適合。`);
+  if (P && D / P >= 0.8) tips.push('這週完成率很高，維持這個節奏就好。');
+  $('rvInsight').textContent = tips.join(' ');
+}
+$('prevW').addEventListener('click', () => { weekOffset--; renderReview(); });
+$('nextW').addEventListener('click', () => { if (weekOffset < 0) { weekOffset++; renderReview(); } });
+
+// ---------- 設定 ----------
+// 上方的一週縮圖：位置用百分比，高度交給 CSS 決定
+function renderPreview() {
+  const pct = (i) => (i / N) * 100 + '%';
+  const hours = [9, 12, 15, 18, 21];
+  const cols = DAYS.map((_, d) => '<div class="pvcol">' + res.bl.filter((b) => b.d === d).map((b) =>
+    `<div class="b ${b.ty}" style="top:${pct(b.a)};height:${pct(b.b - b.a)}">${TYPES[b.ty] && b.b - b.a >= 3 ? TYPES[b.ty].name : ''}</div>`).join('') + '</div>').join('');
+  $('pvGrid').innerHTML = '<span></span>' + DAYS.map((d) => `<span class="pvday">${d}</span>`).join('')
+    + `<div class="pvtimes">${hours.map((t) => `<span style="top:${pct((t - S) * 2)}">${t}</span>`).join('')}</div>` + cols;
+
+  const goals = goalList();
+  $('pvHead').textContent = goalHeadline(goals);
+  $('pv').classList.toggle('short', goals.some((g) => !g.ok));
+  $('pvGoals').innerHTML = goals.map((g) =>
+    `<span class="${g.ok ? '' : 'short'}"><i style="background:${TYPES[g.k].color}"></i>${TYPES[g.k].name} ${g.got}/${g.goal} ${g.unit}</span>`).join('');
+}
+function drawSettings() {
+  $('sh').innerHTML = st.sh.map((x, i) => `<div class="sr"><label class="chk"><input type="checkbox" id="sh${i}on" ${x.on ? 'checked' : ''}>週${DAYS[i]}</label><input type="time" id="sh${i}a" step="1800" value="${esc(x.a)}" aria-label="週${DAYS[i]}上班" ${x.on ? '' : 'disabled'}><input type="time" id="sh${i}b" step="1800" value="${esc(x.b)}" aria-label="週${DAYS[i]}下班" ${x.on ? '' : 'disabled'}></div>`).join('');
+  for (const k of ['wake', 'lab', 'study', 'gymN', 'ballN']) $(k).value = st[k];
+  $('buf').value = String(st.buf);
+  $('gymL').value = String(st.gymL);
+  $('ballL').value = String(st.ballL);
+  $('lunch').checked = st.lunch;
+  drawCls();
+}
+function drawCls() {
+  $('cls').innerHTML = st.cls.map((c, i) => `<div class="cl">
+    <select data-i="${i}" data-k="d" aria-label="星期">${DAYS.map((d, j) => `<option value="${j}" ${+c.d === j ? 'selected' : ''}>週${d}</option>`).join('')}</select>
+    <input type="time" data-i="${i}" data-k="a" value="${esc(c.a)}" aria-label="開始">
+    <input type="time" data-i="${i}" data-k="b" value="${esc(c.b)}" aria-label="結束">
+    <input class="nm" data-i="${i}" data-k="n" value="${esc(c.n)}" aria-label="課名" placeholder="課名">
+    <button class="ghost" data-del="${i}">刪除</button></div>`).join('');
+}
+function readSettings() {
+  st.sh = DAYS.map((_, i) => ({ on: $('sh' + i + 'on').checked, a: $('sh' + i + 'a').value || '17:00', b: $('sh' + i + 'b').value || '23:00' }));
+  DAYS.forEach((_, i) => { $('sh' + i + 'a').disabled = $('sh' + i + 'b').disabled = !st.sh[i].on; });
+  st.wake = $('wake').value || DEFAULT_SETTINGS.wake;
+  for (const k of ['lab', 'study', 'gymN', 'ballN']) st[k] = Math.max(0, +$(k).value || 0);
+  st.buf = +$('buf').value;
+  st.gymL = +$('gymL').value;
+  st.ballL = +$('ballL').value;
+  st.lunch = $('lunch').checked;
+}
+function settingsChanged() {
+  saveSettings(st);
+  res = plan(st);
+  refreshToday(res);
+  renderPreview();
+}
+$('v-settings').addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.id === 'imp') return;
+  if (t.dataset.i !== undefined) {
+    const c = st.cls[+t.dataset.i];
+    c[t.dataset.k] = t.dataset.k === 'd' ? +t.value : t.value;
+  } else readSettings();
+  settingsChanged();
+});
+$('cls').addEventListener('click', (e) => {
+  const i = e.target.dataset.del;
+  if (i === undefined) return;
+  st.cls.splice(+i, 1);
+  drawCls();
+  settingsChanged();
+});
+$('addc').addEventListener('click', () => { st.cls.push({ d: 0, a: '10:10', b: '12:00', n: '新課程' }); drawCls(); settingsChanged(); });
+$('shall').addEventListener('click', () => {
+  const f = st.sh.find((x) => x.on);
+  if (!f) return;
+  st.sh.forEach((x) => { if (x.on) { x.a = f.a; x.b = f.b; } });
+  drawSettings();
+  settingsChanged();
+});
+
+// 備份
+$('exp').addEventListener('click', () => {
+  const blob = new Blob([exportData()], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `habit-planner-${dateKey(today())}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  $('bkMsg').textContent = '已下載備份檔。';
+});
+$('imp').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    importData(await f.text());
+    st = loadSettings();
+    res = plan(st);
+    drawSettings();
+    renderPreview();
+    $('bkMsg').textContent = '匯入完成。';
+  } catch (err) {
+    $('bkMsg').textContent = '匯入失敗：' + err.message;
+  }
+  e.target.value = '';
+});
+
+// ---------- 啟動 ----------
+drawSettings();
+route();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

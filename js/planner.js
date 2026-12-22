@@ -1,0 +1,177 @@
+// 排程演算法：把固定行程（打工、上課、午餐）放好，再依序排打球、健身、實驗室、讀書。
+// 時間以「半小時一格」表示：格子 i 代表 S + i/2 點，一天從 07:00 到 24:00 共 N 格。
+
+export const DAYS = ['一', '二', '三', '四', '五', '六', '日'];
+export const S = 7;
+export const N = 34;
+
+// 會被打卡的「習慣」類別；打工、上課、午餐等屬於固定行程，不打卡。
+export const HABITS = ['lab', 'study', 'gym', 'ball'];
+
+export const TYPES = {
+  lab: { name: '實驗室', color: 'var(--lab)' },
+  study: { name: '讀書', color: 'var(--study)' },
+  gym: { name: '健身', color: 'var(--gym)' },
+  ball: { name: '打球', color: 'var(--ball)' },
+  cls: { name: '上課', color: 'var(--cls)' },
+  work: { name: '打工', color: 'var(--work)' },
+};
+
+export const DEFAULT_SETTINGS = {
+  sh: [0, 1, 2, 3, 4, 5, 6].map((i) => ({ on: i < 5, a: '17:00', b: '23:00' })),
+  buf: 30,
+  wake: '09:00',
+  lunch: true,
+  lab: 20,
+  study: 6,
+  gymN: 3,
+  gymL: 1.5,
+  ballN: 2,
+  ballL: 2,
+  cls: [
+    { d: 1, a: '09:10', b: '12:00', n: '課程 A' },
+    { d: 3, a: '13:20', b: '16:10', n: '課程 B' },
+  ],
+};
+
+export const hrs = (t) => {
+  const [h, m] = (t || '0:0').split(':').map(Number);
+  return h + (m || 0) / 60;
+};
+
+export const fmt = (i) => {
+  const t = S + i / 2;
+  const h = Math.floor(t);
+  return String(h).padStart(2, '0') + ':' + (t % 1 ? '30' : '00');
+};
+
+export function plan(s) {
+  const occ = Array.from({ length: 7 }, () => Array(N).fill(null));
+  const bl = [];
+  const ix = (t) => Math.round((hrs(t) - S) * 2);
+  const put = (d, a, b, ty, lb) => {
+    a = Math.max(0, a);
+    b = Math.min(N, b);
+    if (b <= a) return;
+    for (let i = a; i < b; i++) occ[d][i] = ty;
+    bl.push({ d, a, b, ty, lb });
+  };
+  const isFree = (d, a, b) => {
+    if (a < 0 || b > N) return false;
+    for (let i = a; i < b; i++) if (occ[d][i]) return false;
+    return true;
+  };
+
+  const wake = Math.max(0, ix(s.wake));
+  const bf = (+s.buf || 0) / 30;
+  const isW = (d) => !!s.sh[d].on;
+  const WS = (d) => ix(s.sh[d].a);
+  const WE = (d) => {
+    const e = ix(s.sh[d].b);
+    return e <= WS(d) ? N : e; // 下班 00:00 視為當天結束
+  };
+  const preWork = (d) => (isW(d) ? Math.max(0, WS(d) - bf) : N);
+  const near = (arr, d) => arr.some((x) => {
+    const g = Math.abs(x - d);
+    return g <= 1 || g === 6;
+  });
+  const find = (d, len, lo, hi, late) => {
+    lo = Math.max(lo, wake);
+    if (late) {
+      for (let i = hi - len; i >= lo; i--) if (isFree(d, i, i + len)) return i;
+    } else {
+      for (let i = lo; i + len <= hi; i++) if (isFree(d, i, i + len)) return i;
+    }
+    return -1;
+  };
+
+  // 固定行程
+  for (let d = 0; d < 7; d++) if (wake > 0) put(d, 0, wake, 'off', '');
+  for (const c of s.cls) {
+    const a = Math.floor((hrs(c.a) - S) * 2);
+    const b = Math.ceil((hrs(c.b) - S) * 2);
+    if (c.d >= 0 && c.d < 7) put(+c.d, a, b, 'cls', c.n || '上課');
+  }
+  for (let d = 0; d < 7; d++) {
+    if (!isW(d)) continue;
+    const ws = WS(d), we = WE(d);
+    if (bf && isFree(d, ws - bf, ws)) put(d, ws - bf, ws, 'buf', '通勤吃飯');
+    put(d, ws, we, 'work', '打工');
+  }
+  if (s.lunch) {
+    for (let d = 0; d < 7; d++) {
+      const a = ix('12:00');
+      if (isFree(d, a, a + 2)) put(d, a, a + 2, 'meal', '午餐');
+    }
+  }
+
+  // 打球：先排沒班的日子，盡量不要連續兩天
+  const bd = [];
+  const bLen = Math.round(s.ballL * 2);
+  const bOrder = [...[5, 6, 0, 1, 2, 3, 4].filter((d) => !isW(d)), ...[2, 4, 0, 3, 1].filter(isW)];
+  for (const strict of [true, false]) {
+    for (const d of bOrder) {
+      if (bd.length >= s.ballN) break;
+      if (bd.includes(d) || (strict && near(bd, d))) continue;
+      let i = isW(d) ? find(d, bLen, 0, preWork(d), true) : find(d, bLen, ix('16:00'), ix('22:00'), false);
+      if (i < 0 && !isW(d)) i = find(d, bLen, 0, N, false);
+      if (i >= 0) { put(d, i, i + bLen, 'ball', '打球'); bd.push(d); }
+    }
+  }
+
+  // 健身：不跟打球同一天，盡量隔天；上班日排在上班前
+  const gd = [];
+  const gLen = Math.round(s.gymL * 2);
+  for (const pass of [0, 1, 2]) {
+    for (const d of [0, 2, 4, 6, 1, 3, 5]) {
+      if (gd.length >= s.gymN) break;
+      if (gd.includes(d)) continue;
+      if (pass < 2 && bd.includes(d)) continue;
+      if (pass === 0 && near(gd, d)) continue;
+      const i = isW(d) ? find(d, gLen, 0, preWork(d), true) : find(d, gLen, ix('10:00'), ix('20:00'), false);
+      if (i >= 0) { put(d, i, i + gLen, 'gym', '健身'); gd.push(d); }
+    }
+  }
+
+  // 把剩下的長時段輪流分給各天
+  const fill = (need, days, lo, hiF, maxC, minC, ty, lb) => {
+    let prog = true;
+    while (need > 0 && prog) {
+      prog = false;
+      for (const d of days) {
+        if (need <= 0) break;
+        const hi = Math.min(hiF(d), N);
+        for (let i = Math.max(lo, wake); i < hi; i++) {
+          if (occ[d][i]) continue;
+          let r = 0;
+          while (i + r < hi && !occ[d][i + r]) r++;
+          const take = Math.min(r, maxC, need);
+          if (take >= Math.min(minC, need)) {
+            put(d, i, i + take, ty, lb);
+            need -= take;
+            prog = true;
+            break;
+          }
+          i += r;
+        }
+      }
+    }
+    return need;
+  };
+  const wk = [0, 1, 2, 3, 4];
+  let lab = Math.round(s.lab * 2);
+  lab = fill(lab, wk, ix('09:00'), (d) => Math.min(preWork(d), ix('18:00')), 8, 2, 'lab', '實驗室');
+  lab = fill(lab, [...wk, 5, 6], ix('09:00'), (d) => Math.min(preWork(d), ix('21:00')), 6, 2, 'lab', '實驗室');
+  let sd = Math.round(s.study * 2);
+  sd = fill(sd, [5, 6, 0, 1, 2, 3, 4], ix('09:00'), (d) => Math.min(preWork(d), N), 4, 2, 'study', '讀書');
+
+  const tot = {};
+  for (const b of bl) tot[b.ty] = (tot[b.ty] || 0) + (b.b - b.a) / 2;
+  let free = 0;
+  for (let d = 0; d < 7; d++) for (let i = wake; i < N; i++) if (!occ[d][i]) free += 0.5;
+
+  // 每個區塊一個穩定的 key，打卡紀錄用它對應
+  for (const b of bl) b.key = `${b.ty}-${b.a}`;
+  bl.sort((x, y) => x.d - y.d || x.a - y.a);
+  return { bl, tot, free, bd, gd, miss: { lab: lab / 2, study: sd / 2 } };
+}
