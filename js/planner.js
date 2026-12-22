@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS = {
   sh: [0, 1, 2, 3, 4, 5, 6].map((i) => ({ on: i < 5, a: '17:00', b: '23:00' })),
   buf: 30,
   wake: '09:00',
+  rest: 10, // 下班後至少隔幾小時才排隔天的行程（含回家、洗澡、睡覺），0 = 不用
   lunch: true,
   lab: 20,
   study: 6,
@@ -71,12 +72,26 @@ export function plan(s) {
     return e <= WS(d) ? N : e; // 下班 00:00 視為當天結束
   };
   const preWork = (d) => (isW(d) ? Math.max(0, WS(d) - bf) : N);
+
+  // 睡眠保護：前一天下班時間 + 休息時數，比「最早開始」晚的話，這天就往後延
+  const rest = +s.rest || 0;
+  const late = []; // 被延後的日子：{ d, end 前一天下班, a 開始格, cls 太早的課 }
+  const wakes = [0, 1, 2, 3, 4, 5, 6].map((d) => {
+    const p = (d + 6) % 7;
+    if (!isW(p)) return wake;
+    const over = hrs(s.sh[p].b) <= hrs(s.sh[p].a); // 下班已經過了午夜
+    const start = hrs(s.sh[p].b) - (over ? 0 : 24) + rest; // 換算成這天的幾點
+    const a = Math.min(N, Math.ceil((start - S) * 2));
+    if (a <= wake) return wake;
+    late.push({ d, end: s.sh[p].b, a, cls: s.cls.filter((c) => +c.d === d && hrs(c.a) < start) });
+    return a;
+  });
   const near = (arr, d) => arr.some((x) => {
     const g = Math.abs(x - d);
     return g <= 1 || g === 6;
   });
   const find = (d, len, lo, hi, late) => {
-    lo = Math.max(lo, wake);
+    lo = Math.max(lo, wakes[d]);
     if (late) {
       for (let i = hi - len; i >= lo; i--) if (isFree(d, i, i + len)) return i;
     } else {
@@ -86,11 +101,13 @@ export function plan(s) {
   };
 
   // 固定行程
-  for (let d = 0; d < 7; d++) if (wake > 0) put(d, 0, wake, 'off', '');
+  for (let d = 0; d < 7; d++) if (wakes[d] > 0) put(d, 0, wakes[d], 'off', wakes[d] > wake ? '補眠' : '');
   for (const c of s.cls) {
     const a = Math.floor((hrs(c.a) - S) * 2);
     const b = Math.ceil((hrs(c.b) - S) * 2);
     if (c.d >= 0 && c.d < 7) put(+c.d, a, b, 'cls', c.n || '上課');
+    const nap = bl.find((x) => x.ty === 'off' && x.lb && x.d === +c.d);
+    if (nap && a > 0) nap.b = Math.min(nap.b, a); // 早上有課，補眠只到上課前
   }
   for (let d = 0; d < 7; d++) {
     if (!isW(d)) continue;
@@ -141,7 +158,7 @@ export function plan(s) {
       for (const d of days) {
         if (need <= 0) break;
         const hi = Math.min(hiF(d), N);
-        for (let i = Math.max(lo, wake); i < hi; i++) {
+        for (let i = Math.max(lo, wakes[d]); i < hi; i++) {
           if (occ[d][i]) continue;
           let r = 0;
           while (i + r < hi && !occ[d][i + r]) r++;
@@ -168,10 +185,10 @@ export function plan(s) {
   const tot = {};
   for (const b of bl) tot[b.ty] = (tot[b.ty] || 0) + (b.b - b.a) / 2;
   let free = 0;
-  for (let d = 0; d < 7; d++) for (let i = wake; i < N; i++) if (!occ[d][i]) free += 0.5;
+  for (let d = 0; d < 7; d++) for (let i = wakes[d]; i < N; i++) if (!occ[d][i]) free += 0.5;
 
   // 每個區塊一個穩定的 key，打卡紀錄用它對應
   for (const b of bl) b.key = `${b.ty}-${b.a}`;
   bl.sort((x, y) => x.d - y.d || x.a - y.a);
-  return { bl, tot, free, bd, gd, miss: { lab: lab / 2, study: sd / 2 } };
+  return { bl, tot, free, bd, gd, late, miss: { lab: lab / 2, study: sd / 2 } };
 }

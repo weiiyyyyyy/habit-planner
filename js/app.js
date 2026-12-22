@@ -50,7 +50,7 @@ function renderToday() {
   }).join('');
 
   // 當天完整時間軸：習慣可打卡，固定行程只顯示
-  const fixed = res.bl.filter((b) => b.d === wd(d) && ['cls', 'work'].includes(b.ty)).map((b) => ({ ...b, fixed: true }));
+  const fixed = res.bl.filter((b) => b.d === wd(d) && (['cls', 'work'].includes(b.ty) || (b.ty === 'off' && b.lb))).map((b) => ({ ...b, fixed: true }));
   const items = [...day.blocks, ...fixed].sort((x, y) => x.a - y.a);
   $('tl').innerHTML = items.length ? items.map((b) => {
     const color = TYPES[b.ty]?.color || 'var(--soft)';
@@ -110,6 +110,7 @@ function renderWeek() {
   if (res.gd.length < st.gymN) w.push(`健身只排進 ${res.gd.length} 次。`);
   if (res.bd.length < st.ballN) w.push(`打球只排進 ${res.bd.length} 次。`);
   if (res.gd.some((d) => res.bd.includes(d))) w.push('有一天同時排了健身和打球，可能太累。');
+  for (const x of res.late) if (x.cls.length) w.push(`週${DAYS[(x.d + 6) % 7]} ${x.end} 才下班，週${DAYS[x.d]} ${x.cls.map((c) => c.a).sort()[0]} 就有課，會睡不夠。`);
   $('warn').textContent = w.join(' ');
 }
 
@@ -152,9 +153,12 @@ function renderPreview() {
   const pct = (i) => (i / N) * 100 + '%';
   const hours = [9, 12, 15, 18, 21];
   const cols = DAYS.map((_, d) => '<div class="pvcol">' + res.bl.filter((b) => b.d === d).map((b) =>
-    `<div class="b ${b.ty}" style="top:${pct(b.a)};height:${pct(b.b - b.a)}">${TYPES[b.ty] && b.b - b.a >= 3 ? TYPES[b.ty].name : ''}</div>`).join('') + '</div>').join('');
+    `<div class="b ${b.ty}" style="top:${pct(b.a)};height:${pct(b.b - b.a)}">${b.b - b.a >= 3 ? TYPES[b.ty]?.name || (b.ty === 'off' ? b.lb : '') : ''}</div>`).join('') + '</div>').join('');
   $('pvGrid').innerHTML = '<span></span>' + DAYS.map((d) => `<span class="pvday">${d}</span>`).join('')
     + `<div class="pvtimes">${hours.map((t) => `<span style="top:${pct((t - S) * 2)}">${t}</span>`).join('')}</div>` + cols;
+
+  $('late').textContent = res.late.map((x) =>
+    `週${DAYS[(x.d + 6) % 7]} ${x.end} 下班 → 週${DAYS[x.d]} ${fmt(x.a)} 開始${x.cls.length ? '（但有更早的課）' : ''}`).join('\n');
 
   const goals = goalList();
   $('pvHead').textContent = goalHeadline(goals);
@@ -166,6 +170,7 @@ function drawSettings() {
   $('sh').innerHTML = st.sh.map((x, i) => `<div class="sr"><label class="chk"><input type="checkbox" id="sh${i}on" ${x.on ? 'checked' : ''}>週${DAYS[i]}</label><input type="time" id="sh${i}a" step="1800" value="${esc(x.a)}" aria-label="週${DAYS[i]}上班" ${x.on ? '' : 'disabled'}><input type="time" id="sh${i}b" step="1800" value="${esc(x.b)}" aria-label="週${DAYS[i]}下班" ${x.on ? '' : 'disabled'}></div>`).join('');
   for (const k of ['wake', 'lab', 'study', 'gymN', 'ballN']) $(k).value = st[k];
   $('buf').value = String(st.buf);
+  $('rest').value = String(st.rest);
   $('gymL').value = String(st.gymL);
   $('ballL').value = String(st.ballL);
   $('lunch').checked = st.lunch;
@@ -185,6 +190,7 @@ function readSettings() {
   st.wake = $('wake').value || DEFAULT_SETTINGS.wake;
   for (const k of ['lab', 'study', 'gymN', 'ballN']) st[k] = Math.max(0, +$(k).value || 0);
   st.buf = +$('buf').value;
+  st.rest = +$('rest').value;
   st.gymL = +$('gymL').value;
   st.ballL = +$('ballL').value;
   st.lunch = $('lunch').checked;

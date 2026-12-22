@@ -1,5 +1,5 @@
 // 離線快取：改了任何檔案就把 VERSION 加一，手機才會抓到新版。
-const VERSION = 'v3';
+const VERSION = 'v4';
 const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/planner.js', 'js/store.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

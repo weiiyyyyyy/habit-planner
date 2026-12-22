@@ -65,6 +65,9 @@
         <button class="ghost" id="shall">把第一個班套用到所有上班日</button>
         <div class="f"><label for="buf">上班前預留</label><select id="buf"><option value="0">不用</option><option value="30">30 分鐘</option><option value="60">1 小時</option></select></div>
         <div class="f"><label for="wake">最早開始</label><input type="time" id="wake" step="1800"></div>
+        <div class="f"><label for="rest">下班後休息</label><select id="rest"><option value="0">不用</option><option value="8">8 小時</option><option value="9">9 小時</option><option value="10">10 小時</option><option value="11">11 小時</option><option value="12">12 小時</option></select></div>
+        <p class="note">包含回家、洗澡和睡覺。太晚下班時，隔天會自動延後開始。</p>
+        <p class="late" id="late" aria-live="polite"></p>
         <label class="chk"><input type="checkbox" id="lunch">保留 12:00–13:00 午餐</label>
       </div>
       <div class="card">
