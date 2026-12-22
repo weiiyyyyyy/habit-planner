@@ -53,13 +53,32 @@ export function getDay(d, planRes, create = false) {
   return v;
 }
 
-// 改了設定之後，今天還沒打卡的區塊要跟著新排程更新
+// 改了設定之後，今天還沒打卡的區塊跟著新排程更新；已經打卡的保留原樣
 export function refreshToday(planRes) {
   const d = today();
   const k = dateKey(d);
   const old = days[k];
-  const blocks = habitBlocks(planRes, d);
-  days[k] = { blocks, log: old ? Object.fromEntries(Object.entries(old.log).filter(([key]) => blocks.some((b) => b.key === key))) : {} };
+  const kept = old ? old.blocks.filter((b) => old.log[b.key]) : [];
+  const fresh = habitBlocks(planRes, d).filter((b) => !kept.some((x) =>
+    (b.a < x.b && x.a < b.b) || (b.ty === x.ty && (b.ty === 'gym' || b.ty === 'ball'))));
+  days[k] = {
+    blocks: [...kept, ...fresh].sort((x, y) => x.a - y.a),
+    log: Object.fromEntries(kept.map((b) => [b.key, old.log[b.key]])),
+  };
+  saveDays();
+}
+
+// 手動改了今天的某個區塊：打卡狀態跟著搬；to 為 null 代表刪掉或移到別天
+export function moveToday(key, to) {
+  const day = days[dateKey(today())];
+  const b = day && day.blocks.find((x) => x.key === key);
+  if (!b || !day.log[key]) return;
+  const status = day.log[key];
+  delete day.log[key];
+  if (to) {
+    Object.assign(b, { a: to.a, b: to.b, key: `${b.ty}-${to.a}` });
+    day.log[b.key] = status;
+  }
   saveDays();
 }
 

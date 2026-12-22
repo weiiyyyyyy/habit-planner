@@ -1,12 +1,12 @@
 import { DAYS, S, N, HABITS, TYPES, DEFAULT_SETTINGS, fmt, plan } from './planner.js';
 import {
-  loadSettings, saveSettings, getDay, refreshToday, setStatus, streak, weekReview,
+  loadSettings, saveSettings, getDay, refreshToday, moveToday, setStatus, streak, weekReview,
   today, addDays, wd, mondayOf, dateKey, exportData, importData,
 } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const RH = 18; // 週曆每半小時的高度（px）
+const RH = 22; // 週曆每半小時的高度（px）
 
 let st = loadSettings();
 let res = plan(st);
@@ -78,7 +78,7 @@ $('tl').addEventListener('click', (e) => {
 function goalList() {
   const hour = (k, goal) => ({ k, got: res.tot[k] || 0, goal, unit: '小時' });
   const times = (k, got, goal) => ({ k, got, goal, unit: '次' });
-  return [hour('lab', st.lab), hour('study', st.study), times('gym', res.gd.length, st.gymN), times('ball', res.bd.length, st.ballN)]
+  return [hour('lab', res.goal.lab), hour('study', res.goal.study), times('gym', res.gd.length, res.goal.gym), times('ball', res.bd.length, res.goal.ball)]
     .map((g) => ({ ...g, ok: g.got >= g.goal - 1e-9 }));
 }
 const goalHeadline = (goals) => (goals.every((g) => g.ok) ? '目標全部排得進去' : '有目標排不下');
@@ -90,9 +90,12 @@ function renderWeek() {
   let h = '<div class="dh"></div>' + DAYS.map((d, i) => `<div class="dh ${i === tw ? 'now' : ''}">週${d}<small>${st.sh[i].on ? esc(st.sh[i].a) + '–' + esc(st.sh[i].b) : '沒班'}</small></div>`).join('');
   h += `<div class="times" style="height:${N * RH}px">${Array.from({ length: N / 2 }, (_, k) => `<span style="top:${k * 2 * RH}px">${S + k}</span>`).join('')}</div>`;
   for (let d = 0; d < 7; d++) {
-    h += `<div class="col" style="height:${N * RH}px">` + res.bl.filter((b) => b.d === d).map((b) => {
+    h += `<div class="col" style="height:${N * RH}px">` + res.bl.map((b, i) => ({ ...b, i })).filter((b) => b.d === d).map((b) => {
+      const edit = HABITS.includes(b.ty) || b.ty === 'cut';
+      const tag = edit ? 'button' : 'div';
+      const lock = b.pin === undefined ? '' : '<span aria-label="已鎖住">🔒</span>';
       const tall = b.b - b.a >= 3;
-      return `<div class="b ${b.ty}" style="top:${b.a * RH + 1}px;height:${(b.b - b.a) * RH - 2}px">${b.lb ? `<b>${esc(b.lb)}</b>` : ''}${tall && b.lb ? fmt(b.a) + '–' + fmt(b.b) : ''}</div>`;
+      return `<${tag} class="b ${b.ty}" ${edit ? `data-b="${b.i}"` : ''} style="top:${b.a * RH + 1}px;height:${(b.b - b.a) * RH - 2}px">${b.lb ? `<b>${lock}${esc(b.lb)}</b>` : ''}${tall && b.lb ? fmt(b.a) + '–' + fmt(b.b) : ''}</${tag}>`;
     }).join('') + '</div>';
   }
   $('grid').innerHTML = h;
@@ -107,12 +110,83 @@ function renderWeek() {
   const w = [];
   if (res.miss.lab > 0) w.push(`實驗室還差 ${res.miss.lab} 小時：可以把「最早開始」提早，或減少讀書時數。`);
   if (res.miss.study > 0) w.push(`課業讀書還差 ${res.miss.study} 小時。`);
-  if (res.gd.length < st.gymN) w.push(`健身只排進 ${res.gd.length} 次。`);
-  if (res.bd.length < st.ballN) w.push(`打球只排進 ${res.bd.length} 次。`);
+  if (res.gd.length < res.goal.gym) w.push(`健身只排進 ${res.gd.length} 次。`);
+  if (res.bd.length < res.goal.ball) w.push(`打球只排進 ${res.bd.length} 次。`);
   if (res.gd.some((d) => res.bd.includes(d))) w.push('有一天同時排了健身和打球，可能太累。');
   for (const x of res.late) if (x.cls.length) w.push(`週${DAYS[(x.d + 6) % 7]} ${x.end} 才下班，週${DAYS[x.d]} ${x.cls.map((c) => c.a).sort()[0]} 就有課，會睡不夠。`);
+  for (const p of res.clash) w.push(`鎖住的${TYPES[p.ty].name}（週${DAYS[p.d]} ${fmt(p.a)}）和固定行程撞到，先改成自動排。`);
+  if (st.cuts.length) w.push(`你刪掉了 ${st.cuts.length} 段，每週目標已跟著減少。`);
   $('warn').textContent = w.join(' ');
+  $('resetEdits').hidden = !st.pins.length && !st.cuts.length;
 }
+
+// ---------- 手動調整 ----------
+let ed = null; // 正在編輯的區塊
+const options = (from, to, f) => Array.from({ length: to - from + 1 }, (_, i) => `<option value="${from + i}">${f(from + i)}</option>`).join('');
+$('edD').innerHTML = options(0, 6, (d) => '週' + DAYS[d]);
+$('edA').innerHTML = options(0, N - 1, fmt);
+const drawEnd = (b) => { $('edB').innerHTML = options(+$('edA').value + 1, N, fmt); $('edB').value = b; };
+
+$('grid').addEventListener('click', (e) => {
+  const el = e.target.closest('[data-b]');
+  if (!el) return;
+  ed = res.bl[+el.dataset.b];
+  const isCut = ed.cut !== undefined;
+  const isPin = ed.pin !== undefined;
+  $('edTitle').textContent = isCut ? `已刪掉的${TYPES[st.cuts[ed.cut].ty].name}` : TYPES[ed.ty].name;
+  $('edNote').textContent = isCut ? '恢復後會重新自動排進這段的時數。' : '儲存後會鎖住，每週都套用，重排時不會被動到。';
+  $('edForm').hidden = $('edSave').hidden = $('edDel').hidden = isCut;
+  $('edFree').hidden = !isCut && !isPin;
+  $('edFree').textContent = isCut ? '恢復這段' : '解除鎖定，改回自動';
+  $('edErr').textContent = '';
+  $('edD').value = ed.d;
+  $('edA').value = ed.a;
+  drawEnd(ed.b);
+  ed.len = ed.b - ed.a;
+  $('ed').showModal();
+});
+// 改開始時間時，長度不變
+$('edA').addEventListener('change', () => drawEnd(Math.min(N, +$('edA').value + ed.len)));
+$('edB').addEventListener('change', () => { ed.len = +$('edB').value - +$('edA').value; });
+
+function editDone() {
+  $('ed').close();
+  settingsChanged();
+  renderWeek();
+}
+const origin = () => (ed.pin !== undefined ? st.pins[ed.pin].old : { d: ed.d, a: ed.a, b: ed.b });
+
+$('edSave').addEventListener('click', () => {
+  const p = { ty: ed.ty, d: +$('edD').value, a: +$('edA').value, b: +$('edB').value, old: origin() };
+  const hit = res.bl.find((x) => x.d === p.d && x.a < p.b && p.a < x.b
+    && (['cls', 'work', 'buf'].includes(x.ty) || (x.pin !== undefined && x.pin !== ed.pin)));
+  if (hit) {
+    $('edErr').textContent = `和「${hit.lb}」（${fmt(hit.a)}–${fmt(hit.b)}）撞到了，換個時間。`;
+    return;
+  }
+  if (ed.d === wd(today())) moveToday(ed.key, p.d === ed.d ? p : null);
+  if (ed.pin !== undefined) st.pins[ed.pin] = p; else st.pins.push(p);
+  editDone();
+});
+$('edDel').addEventListener('click', () => {
+  if (ed.d === wd(today())) moveToday(ed.key, null);
+  st.cuts.push({ ty: ed.ty, d: ed.d, a: ed.a, b: ed.b, old: origin() });
+  if (ed.pin !== undefined) st.pins.splice(ed.pin, 1);
+  editDone();
+});
+$('edFree').addEventListener('click', () => {
+  if (ed.cut !== undefined) st.cuts.splice(ed.cut, 1); else st.pins.splice(ed.pin, 1);
+  editDone();
+});
+$('edClose').addEventListener('click', () => $('ed').close());
+$('ed').addEventListener('click', (e) => { if (e.target === $('ed')) $('ed').close(); }); // 點面板外面關閉
+$('resetEdits').addEventListener('click', () => {
+  if (!confirm('要清除所有鎖住和刪掉的區塊，全部改回自動排嗎？')) return;
+  st.pins = [];
+  st.cuts = [];
+  settingsChanged();
+  renderWeek();
+});
 
 // ---------- 每週回顧 ----------
 function renderReview() {

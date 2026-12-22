@@ -32,11 +32,13 @@
   <!-- 本週排程 -->
   <section id="v-week" class="view" hidden>
     <div class="legend" id="legend"></div>
+    <p class="mute">點實驗室、讀書、健身或打球的區塊，可以改時間或刪掉。</p>
     <div class="gridscroll"><div class="grid" id="grid"></div></div>
     <h2 id="headline">本週達成狀況</h2>
     <div class="rows" id="rows"></div>
     <p class="mute" id="free"></p>
     <div class="warn" id="warn"></div>
+    <button class="ghost" id="resetEdits" hidden>清除所有手動調整</button>
   </section>
 
   <!-- 每週回顧 -->
@@ -94,6 +96,24 @@
     </div>
   </section>
 </main>
+
+<!-- 點區塊後的編輯面板 -->
+<dialog class="sheet" id="ed" aria-labelledby="edTitle">
+  <h2 id="edTitle"></h2>
+  <p class="note" id="edNote"></p>
+  <div id="edForm">
+    <div class="f"><label for="edD">星期</label><select id="edD"></select></div>
+    <div class="f"><label for="edA">開始</label><select id="edA"></select></div>
+    <div class="f"><label for="edB">結束</label><select id="edB"></select></div>
+  </div>
+  <p class="err" id="edErr" role="alert"></p>
+  <div class="edbtns">
+    <button id="edSave">儲存並鎖住</button>
+    <button class="ghost" id="edFree"></button>
+    <button class="ghost" id="edDel">刪掉這段</button>
+    <button class="ghost" id="edClose">取消</button>
+  </div>
+</dialog>
 
 <nav class="tabs" id="tabs">
   <a href="#today" data-v="today">今天</a>

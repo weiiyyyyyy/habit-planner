@@ -29,6 +29,9 @@ export const DEFAULT_SETTINGS = {
   gymL: 1.5,
   ballN: 2,
   ballL: 2,
+  // 手動調整，每週都套用。old = 排程器原本排的位置，改走之後那裡會留空
+  pins: [], // 鎖住的區塊 { ty, d, a, b, old: { d, a, b } }
+  cuts: [], // 刪掉的區塊，格式同上；目標會跟著減少
   cls: [
     { d: 1, a: '09:10', b: '12:00', n: '課程 A' },
     { d: 3, a: '13:20', b: '16:10', n: '課程 B' },
@@ -50,12 +53,12 @@ export function plan(s) {
   const occ = Array.from({ length: 7 }, () => Array(N).fill(null));
   const bl = [];
   const ix = (t) => Math.round((hrs(t) - S) * 2);
-  const put = (d, a, b, ty, lb) => {
+  const put = (d, a, b, ty, lb, extra) => {
     a = Math.max(0, a);
     b = Math.min(N, b);
     if (b <= a) return;
     for (let i = a; i < b; i++) occ[d][i] = ty;
-    bl.push({ d, a, b, ty, lb });
+    bl.push({ d, a, b, ty, lb, ...extra });
   };
   const isFree = (d, a, b) => {
     if (a < 0 || b > N) return false;
@@ -115,6 +118,23 @@ export function plan(s) {
     if (bf && isFree(d, ws - bf, ws)) put(d, ws - bf, ws, 'buf', '通勤吃飯');
     put(d, ws, we, 'work', '打工');
   }
+
+  // 鎖住的區塊：可以蓋過「最早開始」、補眠和午餐，但不能撞到上課、打工、通勤
+  const clash = [];
+  const pinned = { lab: 0, study: 0 };
+  const bd = [];
+  const gd = [];
+  (s.pins || []).forEach((p, pin) => {
+    const cells = occ[p.d].slice(p.a, p.b);
+    if (cells.some((x) => x && x !== 'off')) { clash.push(p); return; }
+    const nap = bl.find((x) => x.ty === 'off' && x.lb && x.d === p.d);
+    if (nap && p.a > 0) nap.b = Math.min(nap.b, p.a);
+    put(p.d, p.a, p.b, p.ty, TYPES[p.ty].name, { pin });
+    if (p.ty === 'ball') bd.push(p.d);
+    else if (p.ty === 'gym') gd.push(p.d);
+    else pinned[p.ty] += p.b - p.a;
+  });
+
   if (s.lunch) {
     for (let d = 0; d < 7; d++) {
       const a = ix('12:00');
@@ -122,13 +142,36 @@ export function plan(s) {
     }
   }
 
+  // 刪掉的區塊和被移走的原位置：只佔住還空著的格子，不讓排程器又填回去
+  const hold = (x, ty, lb, extra) => {
+    for (let i = x.a; i < x.b; i++) {
+      if (occ[x.d][i]) continue;
+      let e = i;
+      while (e < x.b && !occ[x.d][e]) e++;
+      put(x.d, i, e, ty, lb, extra);
+      i = e;
+    }
+  };
+  const cut = { lab: 0, study: 0, gym: 0, ball: 0 }; // 讀書、實驗室是格數，健身、打球是次數
+  (s.cuts || []).forEach((x, i) => {
+    hold(x, 'cut', '已刪掉', { cut: i });
+    cut[x.ty] += x.ty === 'lab' || x.ty === 'study' ? x.b - x.a : 1;
+  });
+  for (const x of [...(s.pins || []).filter((p) => !clash.includes(p)), ...(s.cuts || [])]) if (x.old) hold(x.old, 'hold', '');
+
+  const goal = {
+    lab: Math.max(0, s.lab - cut.lab / 2),
+    study: Math.max(0, s.study - cut.study / 2),
+    gym: Math.max(0, s.gymN - cut.gym),
+    ball: Math.max(0, s.ballN - cut.ball),
+  };
+
   // 打球：先排沒班的日子，盡量不要連續兩天
-  const bd = [];
   const bLen = Math.round(s.ballL * 2);
   const bOrder = [...[5, 6, 0, 1, 2, 3, 4].filter((d) => !isW(d)), ...[2, 4, 0, 3, 1].filter(isW)];
   for (const strict of [true, false]) {
     for (const d of bOrder) {
-      if (bd.length >= s.ballN) break;
+      if (bd.length >= goal.ball) break;
       if (bd.includes(d) || (strict && near(bd, d))) continue;
       let i = isW(d) ? find(d, bLen, 0, preWork(d), true) : find(d, bLen, ix('16:00'), ix('22:00'), false);
       if (i < 0 && !isW(d)) i = find(d, bLen, 0, N, false);
@@ -137,11 +180,10 @@ export function plan(s) {
   }
 
   // 健身：不跟打球同一天，盡量隔天；上班日排在上班前
-  const gd = [];
   const gLen = Math.round(s.gymL * 2);
   for (const pass of [0, 1, 2]) {
     for (const d of [0, 2, 4, 6, 1, 3, 5]) {
-      if (gd.length >= s.gymN) break;
+      if (gd.length >= goal.gym) break;
       if (gd.includes(d)) continue;
       if (pass < 2 && bd.includes(d)) continue;
       if (pass === 0 && near(gd, d)) continue;
@@ -176,19 +218,19 @@ export function plan(s) {
     return need;
   };
   const wk = [0, 1, 2, 3, 4];
-  let lab = Math.round(s.lab * 2);
+  let lab = Math.max(0, Math.round(goal.lab * 2) - pinned.lab);
   lab = fill(lab, wk, ix('09:00'), (d) => Math.min(preWork(d), ix('18:00')), 8, 2, 'lab', '實驗室');
   lab = fill(lab, [...wk, 5, 6], ix('09:00'), (d) => Math.min(preWork(d), ix('21:00')), 6, 2, 'lab', '實驗室');
-  let sd = Math.round(s.study * 2);
+  let sd = Math.max(0, Math.round(goal.study * 2) - pinned.study);
   sd = fill(sd, [5, 6, 0, 1, 2, 3, 4], ix('09:00'), (d) => Math.min(preWork(d), N), 4, 2, 'study', '讀書');
 
   const tot = {};
   for (const b of bl) tot[b.ty] = (tot[b.ty] || 0) + (b.b - b.a) / 2;
   let free = 0;
-  for (let d = 0; d < 7; d++) for (let i = wakes[d]; i < N; i++) if (!occ[d][i]) free += 0.5;
+  for (let d = 0; d < 7; d++) for (let i = wakes[d]; i < N; i++) if (!occ[d][i] || occ[d][i] === 'cut' || occ[d][i] === 'hold') free += 0.5;
 
   // 每個區塊一個穩定的 key，打卡紀錄用它對應
   for (const b of bl) b.key = `${b.ty}-${b.a}`;
   bl.sort((x, y) => x.d - y.d || x.a - y.a);
-  return { bl, tot, free, bd, gd, late, miss: { lab: lab / 2, study: sd / 2 } };
+  return { bl, tot, free, bd, gd, late, goal, clash, miss: { lab: lab / 2, study: sd / 2 } };
 }
