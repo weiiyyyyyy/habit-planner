@@ -24,6 +24,11 @@ export const DEFAULT_SETTINGS = {
   rest: 10, // 下班後至少隔幾小時才排隔天的行程（含回家、洗澡、睡覺），0 = 不用
   prep: 30, // 起床到開始第一件事要幾分鐘
   sleep: 8, // 想睡幾小時，用來算建議睡覺時間
+  // 匯出到日曆：提前幾分鐘提醒、加入睡前提醒、加入上課和打工、上次匯出的內容
+  calMin: 10,
+  calBed: true,
+  calFixed: false,
+  calSig: '',
   lunch: true,
   lab: 20,
   study: 6,

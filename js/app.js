@@ -4,6 +4,7 @@ import {
   today, addDays, wd, mondayOf, dateKey, exportData, importData,
 } from './store.js';
 import { GRACE, clock, span, riseGoals, onTime, riseState } from './rise.js';
+import { makeIcs, calSign } from './ics.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -329,6 +330,8 @@ function renderPreview() {
   riseGoals(st, res).forEach((g, d) => { (byTime[clock(g)] ||= []).push(DAYS[d]); });
   $('upGoals').textContent = Object.entries(byTime).map(([t, ds]) => `${ds.length === 7 ? '每天' : '週' + ds.join('、')} ${t} 起床`).join('\n');
 
+  calNote();
+
   const goals = goalList();
   $('pvHead').textContent = goalHeadline(goals);
   $('pv').classList.toggle('short', goals.some((g) => !g.ok));
@@ -342,6 +345,9 @@ function drawSettings() {
   $('rest').value = String(st.rest);
   $('prep').value = String(st.prep);
   $('sleep').value = String(st.sleep);
+  $('calMin').value = String(st.calMin);
+  $('calBed').checked = st.calBed;
+  $('calFixed').checked = st.calFixed;
   $('gymL').value = String(st.gymL);
   $('ballL').value = String(st.ballL);
   $('lunch').checked = st.lunch;
@@ -364,6 +370,9 @@ function readSettings() {
   st.rest = +$('rest').value;
   st.prep = +$('prep').value;
   st.sleep = +$('sleep').value;
+  st.calMin = +$('calMin').value;
+  st.calBed = $('calBed').checked;
+  st.calFixed = $('calFixed').checked;
   st.gymL = +$('gymL').value;
   st.ballL = +$('ballL').value;
   st.lunch = $('lunch').checked;
@@ -399,14 +408,44 @@ $('shall').addEventListener('click', () => {
   settingsChanged();
 });
 
+// 匯出到 Google 日曆
+function calNote() {
+  $('calOld').textContent = st.calSig && st.calSig !== calSign(st, res) ? '排程改過了，日曆裡還是舊的，要重新匯出。' : '';
+}
+$('cal').addEventListener('click', async () => {
+  const name = `habit-planner-${dateKey(today())}.ics`;
+  const file = new File([makeIcs(st, res, today())], name, { type: 'text/calendar' });
+  $('calMsg').textContent = '';
+  // 手機用分享選單（傳到雲端硬碟或寄給自己），不能分享就直接下載
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      $('calMsg').textContent = '已匯出行程檔。';
+    } catch (err) {
+      if (err.name === 'AbortError') return; // 使用者自己取消
+      download(file, name);
+      $('calMsg').textContent = '沒辦法分享，已改成下載行程檔。';
+    }
+  } else {
+    download(file, name);
+    $('calMsg').textContent = '已下載行程檔。';
+  }
+  st.calSig = calSign(st, res);
+  saveSettings(st);
+  calNote();
+});
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 // 備份
 $('exp').addEventListener('click', () => {
   const blob = new Blob([exportData()], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `habit-planner-${dateKey(today())}.json`;
-  a.click();
-  URL.revokeObjectURL(a.href);
+  download(blob, `habit-planner-${dateKey(today())}.json`);
   $('bkMsg').textContent = '已下載備份檔。';
 });
 $('imp').addEventListener('change', async (e) => {

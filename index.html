@@ -97,6 +97,26 @@
         <button class="ghost" id="addc">＋ 新增一堂課</button>
       </div>
       <div class="card">
+        <h3>日曆提醒</h3>
+        <p class="note">把排程匯入 Google 日曆，由日曆在習慣開始前提醒你。</p>
+        <div class="f"><label for="calMin">提前提醒</label><select id="calMin"><option value="0">準時</option><option value="5">5 分鐘</option><option value="10">10 分鐘</option><option value="15">15 分鐘</option><option value="30">30 分鐘</option></select></div>
+        <label class="chk"><input type="checkbox" id="calBed">加入睡前提醒</label>
+        <label class="chk"><input type="checkbox" id="calFixed">加入上課和打工</label>
+        <p class="late" id="calOld" aria-live="polite"></p>
+        <button class="ghost" id="cal">匯出行程檔</button>
+        <p class="note" id="calMsg" role="status"></p>
+        <details class="how"><summary>怎麼放進 Google 日曆</summary>
+          <ol>
+            <li>匯出行程檔，傳到電腦（可以存到雲端硬碟或寄給自己）。</li>
+            <li>在電腦打開 calendar.google.com，按左邊「其他日曆」旁的＋，建立一個新日曆，取名「規律」。</li>
+            <li>到這個日曆的設定，在「活動通知」加上你要的提前時間。</li>
+            <li>到「設定」的「匯入與匯出」，選行程檔，日曆選「規律」，按匯入。</li>
+            <li>手機的 Google 日曆要勾選顯示「規律」，並允許通知。</li>
+          </ol>
+          <p>排程改過後，先刪掉舊的「規律」日曆，再重做一次。刪之前確認選到的是「規律」，不是你的主要日曆。</p>
+        </details>
+      </div>
+      <div class="card">
         <h3>備份</h3>
         <p class="note">資料只存在這支手機的瀏覽器裡。換手機或清除瀏覽器資料前，先匯出備份。</p>
         <div class="btns"><button class="ghost" id="exp">匯出備份</button><label class="ghost filebtn">匯入備份<input type="file" id="imp" accept="application/json"></label></div>
