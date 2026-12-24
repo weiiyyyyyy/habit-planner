@@ -1,6 +1,6 @@
 // 離線快取：改了任何檔案就把 VERSION 加一，手機才會抓到新版。
-const VERSION = 'v6';
-const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/planner.js', 'js/store.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+const VERSION = 'v7';
+const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/planner.js', 'js/store.js', 'js/rise.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 // cache: 'reload' = 跳過瀏覽器自己的快取，確保存下來的是同一版的檔案
 self.addEventListener('install', (e) => {

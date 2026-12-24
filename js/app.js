@@ -1,8 +1,9 @@
 import { DAYS, S, N, HABITS, TYPES, DEFAULT_SETTINGS, fmt, plan } from './planner.js';
 import {
-  loadSettings, saveSettings, getDay, refreshToday, moveToday, setStatus, streak, weekReview,
+  loadSettings, saveSettings, getDay, refreshToday, moveToday, setStatus, streak, weekReview, setUp, upStreak,
   today, addDays, wd, mondayOf, dateKey, exportData, importData,
 } from './store.js';
+import { GRACE, clock, span, riseGoals, onTime, riseState } from './rise.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -34,6 +35,7 @@ function renderToday() {
   const labels = ['前天', '昨天', '今天'];
   $('daypick').innerHTML = labels.map((l, i) => `<button class="ghost" data-off="${i - 2}" aria-pressed="${dayOffset === i - 2}">${l}</button>`).join('');
 
+  renderRise();
   const d = addDays(today(), dayOffset);
   const day = getDay(d, res, true);
   const total = day.blocks.length;
@@ -65,6 +67,7 @@ $('daypick').addEventListener('click', (e) => {
   const o = e.target.dataset.off;
   if (o === undefined) return;
   dayOffset = +o;
+  upEdit = false;
   renderToday();
 });
 $('tl').addEventListener('click', (e) => {
@@ -73,6 +76,91 @@ $('tl').addEventListener('click', (e) => {
   setStatus(addDays(today(), dayOffset), k, s, res);
   renderToday();
 });
+
+// ---------- 起床打卡 ----------
+let upEdit = false; // 正在修改起床時間
+const nowMin = () => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); };
+
+// 某天的第一件事；from 之前已經結束的、打過卡的不算
+function firstThing(d, from) {
+  const day = getDay(d, res);
+  const fixed = res.bl.filter((b) => b.d === wd(d) && ['cls', 'work'].includes(b.ty));
+  const b = [...day.blocks.filter((x) => !day.log[x.key]), ...fixed].sort((x, y) => x.a - y.a).find((x) => S * 60 + x.b * 30 > from);
+  return b ? `${fmt(b.a)} ${esc(b.lb)}` : '';
+}
+
+function renderRise() {
+  const d = addDays(today(), dayOffset);
+  const goals = riseGoals(st, res);
+  const goal = goals[wd(d)];
+  const now = nowMin();
+  const { up } = getDay(d, res);
+  const s = dayOffset ? { kind: up ? 'done' : 'missed' } : riseState(now, up, goal, goals[(wd(d) + 1) % 7], st.sleep * 60);
+  const p = (t) => (t ? `<p>${t}</p>` : '');
+  const n = upStreak();
+  const run = n ? `連續 ${n} 天準時起床` : '';
+  const form = (v, extra = '') => `<div class="upform"><input type="time" id="upAt" value="${v}" aria-label="起床時間"><button data-up="save">記下</button>${extra}</div><p class="err" id="upErr" role="alert"></p>`;
+
+  let h;
+  if (upEdit && up) {
+    h = '<p class="big">修改起床時間</p>' + form(clock(up.at), '<button class="ghost" data-up="clear">取消這次打卡</button>');
+  } else if (s.kind === 'night') {
+    const first = firstThing(s.tomorrow ? addDays(d, 1) : d, 0);
+    h = `<p class="big">現在睡，可以睡 ${span(s.left)}</p>`
+      + p(`${s.tomorrow ? '明天' : '今天'} ${clock(s.goal)} 起床，記得設好手機鬧鐘。`)
+      + p(s.bed >= 0 ? `想睡滿 ${st.sleep} 小時，${clock(now + s.bed)} 前要睡。` : `已經過了建議的睡覺時間 ${clock(now + s.bed)}，早點休息。`)
+      + p(first && `起床後第一件事：${first}`);
+  } else if (s.kind === 'morning') {
+    const over = now - goal;
+    h = `<p class="big">早安，目標 ${clock(goal)} 起床</p>`
+      + p(over > GRACE ? '比目標晚了一點，現在起來就好。' : `${clock(goal + GRACE)} 前按都算準時。`)
+      + `<button class="upbtn" data-up="now">我起床了</button>` + p(run);
+  } else if (s.kind === 'done') {
+    const diff = up.at - up.goal;
+    const first = dayOffset ? '' : firstThing(d, now);
+    h = `<p class="big">${clock(up.at)} 起床${onTime(up) ? '，準時' : ''}</p>`
+      + p(`目標 ${clock(up.goal)}，${diff ? `${diff < 0 ? '早了' : '晚了'} ${span(Math.abs(diff))}` : '剛剛好'}。${dayOffset ? '' : run}`)
+      + p(first && `<strong>接下來：${first}</strong>`)
+      + '<button class="ghost" data-up="edit">修改</button>';
+  } else {
+    h = `<p class="big">${dayOffset ? '這天' : '今天'}還沒記起床時間</p>` + p(`目標是 ${clock(goal)}，忘了按可以在這裡補。`) + form(clock(goal));
+  }
+  $('rise').innerHTML = h;
+}
+$('rise').addEventListener('click', (e) => {
+  const act = e.target.dataset.up;
+  if (!act) return;
+  const d = addDays(today(), dayOffset);
+  const old = getDay(d, res).up;
+  const goal = old ? old.goal : riseGoals(st, res)[wd(d)];
+  if (act === 'now') setUp(d, { at: nowMin(), goal }, res);
+  if (act === 'clear') setUp(d, null, res);
+  if (act === 'save') {
+    const v = $('upAt').value;
+    const at = v ? +v.slice(0, 2) * 60 + +v.slice(3, 5) : -1;
+    if (at < 0 || (!dayOffset && at > nowMin())) {
+      $('upErr').textContent = at < 0 ? '先填起床時間。' : '這個時間還沒到。';
+      return;
+    }
+    setUp(d, { at, goal }, res);
+  }
+  upEdit = act === 'edit';
+  renderRise();
+});
+
+// 倒數每 30 秒更新；手機從背景回來或過了午夜，要換成新的一天
+let shownDay = dateKey(today());
+function tick() {
+  if (document.hidden || $('ed').open || !$('v-settings').hidden) return;
+  if (dateKey(today()) !== shownDay) {
+    shownDay = dateKey(today());
+    dayOffset = 0;
+    upEdit = false;
+    route();
+  } else if (!$('v-today').hidden && !$('upAt')) renderRise(); // 正在填時間時不要重畫
+}
+setInterval(tick, 30000);
+document.addEventListener('visibilitychange', tick);
 
 // 每個習慣的目標與實際排進的量，本週頁和設定頁預覽共用
 function goalList() {
@@ -205,6 +293,8 @@ function renderReview() {
   }).join('');
   $('rvHead').textContent = P ? `完成了計畫的 ${Math.round((D / P) * 100)}%` : '這週還沒有紀錄';
 
+  $('rvUp').textContent = r.up.n ? `起床打卡 ${r.up.n} 天，準時 ${r.up.ok} 天。` : '';
+
   $('rvDays').innerHTML = r.perDay.map((v, i) =>
     v === null ? `<div class="na"><i></i>${DAYS[i]}</div>`
       : `<div><span>${Math.round(v * 100)}%</span><i style="height:${Math.max(4, v * 90)}px"></i>${DAYS[i]}</div>`).join('');
@@ -234,6 +324,11 @@ function renderPreview() {
   $('late').textContent = res.late.map((x) =>
     `週${DAYS[(x.d + 6) % 7]} ${x.end} 下班 → 週${DAYS[x.d]} ${fmt(x.a)} 開始${x.cls.length ? '（但有更早的課）' : ''}`).join('\n');
 
+  // 起床目標：時間相同的日子併在一起
+  const byTime = {};
+  riseGoals(st, res).forEach((g, d) => { (byTime[clock(g)] ||= []).push(DAYS[d]); });
+  $('upGoals').textContent = Object.entries(byTime).map(([t, ds]) => `${ds.length === 7 ? '每天' : '週' + ds.join('、')} ${t} 起床`).join('\n');
+
   const goals = goalList();
   $('pvHead').textContent = goalHeadline(goals);
   $('pv').classList.toggle('short', goals.some((g) => !g.ok));
@@ -245,6 +340,8 @@ function drawSettings() {
   for (const k of ['wake', 'lab', 'study', 'gymN', 'ballN']) $(k).value = st[k];
   $('buf').value = String(st.buf);
   $('rest').value = String(st.rest);
+  $('prep').value = String(st.prep);
+  $('sleep').value = String(st.sleep);
   $('gymL').value = String(st.gymL);
   $('ballL').value = String(st.ballL);
   $('lunch').checked = st.lunch;
@@ -265,6 +362,8 @@ function readSettings() {
   for (const k of ['lab', 'study', 'gymN', 'ballN']) st[k] = Math.max(0, +$(k).value || 0);
   st.buf = +$('buf').value;
   st.rest = +$('rest').value;
+  st.prep = +$('prep').value;
+  st.sleep = +$('sleep').value;
   st.gymL = +$('gymL').value;
   st.ballL = +$('ballL').value;
   st.lunch = $('lunch').checked;

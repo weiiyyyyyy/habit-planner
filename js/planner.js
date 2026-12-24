@@ -22,6 +22,8 @@ export const DEFAULT_SETTINGS = {
   buf: 30,
   wake: '09:00',
   rest: 10, // 下班後至少隔幾小時才排隔天的行程（含回家、洗澡、睡覺），0 = 不用
+  prep: 30, // 起床到開始第一件事要幾分鐘
+  sleep: 8, // 想睡幾小時，用來算建議睡覺時間
   lunch: true,
   lab: 20,
   study: 6,
@@ -232,5 +234,5 @@ export function plan(s) {
   // 每個區塊一個穩定的 key，打卡紀錄用它對應
   for (const b of bl) b.key = `${b.ty}-${b.a}`;
   bl.sort((x, y) => x.d - y.d || x.a - y.a);
-  return { bl, tot, free, bd, gd, late, goal, clash, miss: { lab: lab / 2, study: sd / 2 } };
+  return { bl, tot, free, bd, gd, wakes, late, goal, clash, miss: { lab: lab / 2, study: sd / 2 } };
 }

@@ -1,7 +1,8 @@
 // 資料存在手機瀏覽器的 localStorage。
 // hp-settings：排程設定
-// hp-days：每天一筆 { blocks: 當天排定的習慣區塊快照, log: { [key]: 'done' | 'skip' } }
+// hp-days：每天一筆 { blocks: 當天排定的習慣區塊快照, log: { [key]: 'done' | 'skip' }, up?: { at 起床, goal 當時的目標 } }（up 是當天第幾分鐘）
 import { DEFAULT_SETTINGS, HABITS, plan } from './planner.js';
+import { onTime } from './rise.js';
 
 const K_SET = 'hp-settings';
 const K_DAYS = 'hp-days';
@@ -62,6 +63,7 @@ export function refreshToday(planRes) {
   const fresh = habitBlocks(planRes, d).filter((b) => !kept.some((x) =>
     (b.a < x.b && x.a < b.b) || (b.ty === x.ty && (b.ty === 'gym' || b.ty === 'ball'))));
   days[k] = {
+    ...old, // 起床時間等其他紀錄照留
     blocks: [...kept, ...fresh].sort((x, y) => x.a - y.a),
     log: Object.fromEntries(kept.map((b) => [b.key, old.log[b.key]])),
   };
@@ -87,6 +89,25 @@ export function setStatus(d, key, status, planRes) {
   if (day.log[key] === status) delete day.log[key];
   else day.log[key] = status;
   saveDays();
+}
+
+// 起床打卡；up 為 null 代表取消
+export function setUp(d, up, planRes) {
+  const day = getDay(d, planRes, true);
+  if (up) day.up = up; else delete day.up;
+  saveDays();
+}
+
+// 連續準時起床天數：今天還沒打卡不算斷，過去沒打卡或太晚就斷
+export function upStreak() {
+  let d = today();
+  let n = 0;
+  if (!days[dateKey(d)]?.up) d = addDays(d, -1);
+  for (;; d = addDays(d, -1)) {
+    const up = days[dateKey(d)]?.up;
+    if (!up || !onTime(up)) return n;
+    n++;
+  }
 }
 
 const firstDay = () => {
@@ -124,10 +145,12 @@ export function weekReview(monday, planRes) {
   const start = firstDay(); // 開始用 APP 之前的日子不算
   const rows = Object.fromEntries(HABITS.map((h) => [h, { plan: 0, done: 0, skip: 0 }]));
   const perDay = [];
+  const up = { ok: 0, n: 0 }; // 起床：準時天數、有打卡的天數
   for (let i = 0; i < 7; i++) {
     const d = addDays(monday, i);
     if (d > t || d < start) { perDay.push(null); continue; }
     const day = getDay(d, planRes);
+    if (day.up) { up.n++; if (onTime(day.up)) up.ok++; }
     let p = 0, dn = 0;
     for (const b of day.blocks) {
       const h = (b.b - b.a) / 2;
@@ -138,7 +161,7 @@ export function weekReview(monday, planRes) {
     }
     perDay.push(p ? dn / p : null);
   }
-  return { rows, perDay };
+  return { rows, perDay, up };
 }
 
 export const exportData = () => JSON.stringify({ settings: loadSettings(), days }, null, 1);

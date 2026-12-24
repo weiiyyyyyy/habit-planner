@@ -63,6 +63,13 @@ input, select { min-height: 44px; padding: 0 10px; border: 1px solid var(--line)
 .ring { width: 96px; height: 96px; flex: none; border-radius: 50%; display: grid; place-items: center; font-family: "Noto Serif TC", serif; font-size: 22px; }
 .ring span { width: 76px; height: 76px; border-radius: 50%; background: var(--bg); display: grid; place-items: center; }
 .big { font-family: "Noto Serif TC", serif; font-size: 24px; margin: 0; }
+.rise { margin: 14px 0; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--acc); border-radius: 8px; }
+.rise p { margin: 0 0 6px; }
+.rise .big { font-size: 21px; line-height: 1.4; }
+.rise .err { margin: 8px 0 0; }
+.upbtn { width: 100%; min-height: 60px; margin: 6px 0; font-size: 20px; }
+.upform { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.upform input { flex: 1; min-width: 120px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .chip { padding: 4px 12px; border-radius: 999px; background: var(--soft); font-size: 14px; }
 .chip i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }

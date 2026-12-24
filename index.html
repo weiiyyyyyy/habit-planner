@@ -21,6 +21,7 @@
   <!-- 今天：打卡 -->
   <section id="v-today" class="view">
     <div class="daypick" id="daypick"></div>
+    <div class="rise" id="rise"></div>
     <div class="hero">
       <div class="ring" id="ring"></div>
       <div><p class="big" id="streak"></p><p class="mute" id="streakNote">每天完成 80% 以上的習慣就算一天</p></div>
@@ -46,6 +47,7 @@
     <div class="weeknav"><button class="ghost" id="prevW" aria-label="上一週">‹</button><strong id="wlabel"></strong><button class="ghost" id="nextW" aria-label="下一週">›</button></div>
     <h2 id="rvHead"></h2>
     <div class="rows" id="rvRows"></div>
+    <p class="mute" id="rvUp"></p>
     <h3>每天完成率</h3>
     <div class="days7" id="rvDays"></div>
     <p class="insight" id="rvInsight"></p>
@@ -71,6 +73,13 @@
         <p class="note">包含回家、洗澡和睡覺。太晚下班時，隔天會自動延後開始。</p>
         <p class="late" id="late" aria-live="polite"></p>
         <label class="chk"><input type="checkbox" id="lunch">保留 12:00–13:00 午餐</label>
+      </div>
+      <div class="card">
+        <h3>起床</h3>
+        <div class="f"><label for="prep">起床後準備</label><select id="prep"><option value="0">不用</option><option value="30">30 分鐘</option><option value="60">1 小時</option><option value="90">1.5 小時</option></select></div>
+        <div class="f"><label for="sleep">想睡多久</label><select id="sleep"><option value="6">6 小時</option><option value="6.5">6.5 小時</option><option value="7">7 小時</option><option value="7.5">7.5 小時</option><option value="8">8 小時</option><option value="8.5">8.5 小時</option><option value="9">9 小時</option></select></div>
+        <p class="note">起床目標是「最早開始」往前推準備時間；有更早的課會提早，太晚下班會延後。</p>
+        <p class="late" id="upGoals" aria-live="polite"></p>
       </div>
       <div class="card">
         <h3>每週目標</h3>
