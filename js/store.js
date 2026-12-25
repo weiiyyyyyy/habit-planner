@@ -6,6 +6,7 @@ import { onTime } from './rise.js';
 
 const K_SET = 'hp-settings';
 const K_DAYS = 'hp-days';
+const K_WEEKS = 'hp-weeks'; // 每週模板，格式見 weeks.js
 
 const read = (k) => {
   try { return JSON.parse(localStorage.getItem(k)); } catch { return null; }
@@ -21,6 +22,9 @@ export function loadSettings() {
   return v && v.sh ? { ...clone(DEFAULT_SETTINGS), ...v } : clone(DEFAULT_SETTINGS);
 }
 export const saveSettings = (s) => write(K_SET, s);
+
+export const loadWeeks = () => ({ list: [], def: '', weeks: {}, at: '', ...read(K_WEEKS) });
+export const saveWeeks = (v) => write(K_WEEKS, v);
 
 let days = read(K_DAYS) || {};
 const saveDays = () => write(K_DAYS, days);
@@ -139,6 +143,15 @@ export function streak(planRes, type) {
   return n;
 }
 
+// 換週之前，把那一週沒打開 APP 的日子也存成快照，之後換了班表才不會改到過去
+export function keepWeek(monday, planRes) {
+  const start = firstDay();
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(monday, i);
+    if (d >= start && d < today()) getDay(d, planRes, true);
+  }
+}
+
 // 每週回顧：某週一開始的七天，計畫 vs 實際
 export function weekReview(monday, planRes) {
   const t = today();
@@ -164,11 +177,12 @@ export function weekReview(monday, planRes) {
   return { rows, perDay, up };
 }
 
-export const exportData = () => JSON.stringify({ settings: loadSettings(), days }, null, 1);
+export const exportData = () => JSON.stringify({ settings: loadSettings(), days, weeks: loadWeeks() }, null, 1);
 export function importData(text) {
   const v = JSON.parse(text);
   if (!v || !v.settings || !v.days) throw new Error('格式不對');
   saveSettings(v.settings);
+  if (v.weeks) saveWeeks(v.weeks); // 舊備份沒有模板，保留現在的
   days = v.days;
   saveDays();
 }

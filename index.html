@@ -96,6 +96,19 @@
         <div id="cls"></div>
         <button class="ghost" id="addc">＋ 新增一堂課</button>
       </div>
+      <div class="card" id="tplCard">
+        <h3>每週模板</h3>
+        <p class="note">把班表、每週目標和手動調整存成一套，每週一自動套用。課表和起床設定每週共用，不會跟著換。</p>
+        <p class="late" id="tpNow" aria-live="polite"></p>
+        <div id="tpList"></div>
+        <div class="upform"><input id="tpName" maxlength="12" placeholder="例如：平常週" aria-label="模板名稱"><button id="tpAdd">存成模板</button></div>
+        <p class="err" id="tpErr" role="alert"></p>
+        <div id="tpPlan" hidden>
+          <div class="f"><label for="tpDef">每週一套用</label><select id="tpDef"></select></div>
+          <p class="note">哪一週班表不同，可以先在這裡排好：</p>
+          <div id="tpWeeks"></div>
+        </div>
+      </div>
       <div class="card">
         <h3>日曆提醒</h3>
         <p class="note">把排程匯入 Google 日曆，由日曆在習慣開始前提醒你。</p>

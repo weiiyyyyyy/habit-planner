@@ -2,9 +2,11 @@ import { DAYS, S, N, HABITS, TYPES, DEFAULT_SETTINGS, fmt, plan } from './planne
 import {
   loadSettings, saveSettings, getDay, refreshToday, moveToday, setStatus, streak, weekReview, setUp, upStreak,
   today, addDays, wd, mondayOf, dateKey, exportData, importData,
+  loadWeeks, saveWeeks, keepWeek, parseKey,
 } from './store.js';
 import { GRACE, clock, span, riseGoals, onTime, riseState } from './rise.js';
 import { makeIcs, calSign } from './ics.js';
+import { AHEAD, pick, same, templateFor, applyTo, ahead } from './weeks.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -12,14 +14,40 @@ const RH = 22; // 週曆每半小時的高度（px）
 
 let st = loadSettings();
 let res = plan(st);
+let tp = loadWeeks();
 let dayOffset = 0;   // 今天分頁：0 今天、-1 昨天、-2 前天
 let weekOffset = 0;  // 回顧分頁：0 本週
 
+// 到了新的一週：先把過去的日子存好，再套用那一週的模板。有換週就回傳 true
+function rollWeek() {
+  const now = mondayOf(today());
+  if (!tp.at) { tp.at = dateKey(now); saveWeeks(tp); }
+  let w = parseKey(tp.at);
+  if (w >= now) return false;
+  while (w < now) {
+    keepWeek(w, res);
+    w = addDays(w, 7);
+    st = applyTo(st, templateFor(tp, dateKey(w)));
+    res = plan(st);
+  }
+  tp.at = dateKey(now);
+  for (const k of Object.keys(tp.weeks)) if (k <= tp.at) delete tp.weeks[k];
+  saveWeeks(tp);
+  saveSettings(st);
+  refreshToday(res);
+  return true;
+}
+// 這週起算第 i 週的週一日期
+const weekKey = (i) => dateKey(addDays(mondayOf(today()), i * 7));
+const comingWeeks = (n) => ahead(tp, st, Array.from({ length: n }, (_, i) => weekKey(i)));
+
+rollWeek();
 getDay(today(), res, true); // 今天第一次打開就存下快照
 
 // ---------- 分頁 ----------
 const VIEWS = { today: '今天', week: '本週排程', review: '每週回顧', settings: '設定' };
 function route() {
+  if (rollWeek()) drawSettings();
   const v = VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'today';
   for (const k of Object.keys(VIEWS)) $('v-' + k).hidden = k !== v;
   document.querySelectorAll('.tabs a').forEach((a) => { if (a.dataset.v === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
@@ -83,9 +111,9 @@ let upEdit = false; // 正在修改起床時間
 const nowMin = () => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); };
 
 // 某天的第一件事；from 之前已經結束的、打過卡的不算
-function firstThing(d, from) {
-  const day = getDay(d, res);
-  const fixed = res.bl.filter((b) => b.d === wd(d) && ['cls', 'work'].includes(b.ty));
+function firstThing(d, from, r = res) {
+  const day = getDay(d, r);
+  const fixed = r.bl.filter((b) => b.d === wd(d) && ['cls', 'work'].includes(b.ty));
   const b = [...day.blocks.filter((x) => !day.log[x.key]), ...fixed].sort((x, y) => x.a - y.a).find((x) => S * 60 + x.b * 30 > from);
   return b ? `${fmt(b.a)} ${esc(b.lb)}` : '';
 }
@@ -95,8 +123,11 @@ function renderRise() {
   const goals = riseGoals(st, res);
   const goal = goals[wd(d)];
   const now = nowMin();
+  // 週日的「明天」是下週一，班表可能不一樣
+  const next = !dayOffset && wd(d) === 6 ? comingWeeks(2)[1] : { s: st, res };
+  const nextGoal = riseGoals(next.s, next.res)[(wd(d) + 1) % 7];
   const { up } = getDay(d, res);
-  const s = dayOffset ? { kind: up ? 'done' : 'missed' } : riseState(now, up, goal, goals[(wd(d) + 1) % 7], st.sleep * 60);
+  const s = dayOffset ? { kind: up ? 'done' : 'missed' } : riseState(now, up, goal, nextGoal, st.sleep * 60);
   const p = (t) => (t ? `<p>${t}</p>` : '');
   const n = upStreak();
   const run = n ? `連續 ${n} 天準時起床` : '';
@@ -106,7 +137,7 @@ function renderRise() {
   if (upEdit && up) {
     h = '<p class="big">修改起床時間</p>' + form(clock(up.at), '<button class="ghost" data-up="clear">取消這次打卡</button>');
   } else if (s.kind === 'night') {
-    const first = firstThing(s.tomorrow ? addDays(d, 1) : d, 0);
+    const first = s.tomorrow ? firstThing(addDays(d, 1), 0, next.res) : firstThing(d, 0);
     h = `<p class="big">現在睡，可以睡 ${span(s.left)}</p>`
       + p(`${s.tomorrow ? '明天' : '今天'} ${clock(s.goal)} 起床，記得設好手機鬧鐘。`)
       + p(s.bed >= 0 ? `想睡滿 ${st.sleep} 小時，${clock(now + s.bed)} 前要睡。` : `已經過了建議的睡覺時間 ${clock(now + s.bed)}，早點休息。`)
@@ -152,7 +183,8 @@ $('rise').addEventListener('click', (e) => {
 // 倒數每 30 秒更新；手機從背景回來或過了午夜，要換成新的一天
 let shownDay = dateKey(today());
 function tick() {
-  if (document.hidden || $('ed').open || !$('v-settings').hidden) return;
+  const typing = $('v-settings').contains(document.activeElement) && document.activeElement.matches('input, select');
+  if (document.hidden || $('ed').open || typing) return;
   if (dateKey(today()) !== shownDay) {
     shownDay = dateKey(today());
     dayOffset = 0;
@@ -223,7 +255,7 @@ $('grid').addEventListener('click', (e) => {
   const isCut = ed.cut !== undefined;
   const isPin = ed.pin !== undefined;
   $('edTitle').textContent = isCut ? `已刪掉的${TYPES[st.cuts[ed.cut].ty].name}` : TYPES[ed.ty].name;
-  $('edNote').textContent = isCut ? '恢復後會重新自動排進這段的時數。' : '儲存後會鎖住，每週都套用，重排時不會被動到。';
+  $('edNote').textContent = isCut ? '恢復後會重新自動排進這段的時數。' : (templateFor(tp, weekKey(1)) ? '儲存後會鎖住，只影響這週。要每週都用，到設定更新模板。' : '儲存後會鎖住，每週都套用，重排時不會被動到。');
   $('edForm').hidden = $('edSave').hidden = $('edDel').hidden = isCut;
   $('edFree').hidden = !isCut && !isPin;
   $('edFree').textContent = isCut ? '恢復這段' : '解除鎖定，改回自動';
@@ -331,6 +363,7 @@ function renderPreview() {
   $('upGoals').textContent = Object.entries(byTime).map(([t, ds]) => `${ds.length === 7 ? '每天' : '週' + ds.join('、')} ${t} 起床`).join('\n');
 
   calNote();
+  renderTpl();
 
   const goals = goalList();
   $('pvHead').textContent = goalHeadline(goals);
@@ -385,7 +418,7 @@ function settingsChanged() {
 }
 $('v-settings').addEventListener('input', (e) => {
   const t = e.target;
-  if (t.id === 'imp') return;
+  if (t.id === 'imp' || t.closest('#tplCard')) return;
   if (t.dataset.i !== undefined) {
     const c = st.cls[+t.dataset.i];
     c[t.dataset.k] = t.dataset.k === 'd' ? +t.value : t.value;
@@ -408,13 +441,101 @@ $('shall').addEventListener('click', () => {
   settingsChanged();
 });
 
+// ---------- 每週模板 ----------
+const weekLabel = (i) => {
+  const a = parseKey(weekKey(i));
+  const b = addDays(a, 6);
+  return `${a.getMonth() + 1}/${a.getDate()}–${b.getMonth() + 1}/${b.getDate()}`;
+};
+function renderTpl() {
+  const has = tp.list.length > 0;
+  const cur = tp.list.find((t) => same(applyTo(st, t), st));
+  const next = templateFor(tp, weekKey(1));
+  const lines = [];
+  if (has) lines.push(cur ? `這週的設定和「${cur.name}」一樣。` : '這週的設定還沒存成模板。');
+  if (next && next !== cur) lines.push(`下週一會換成「${next.name}」${cur ? '' : '，這週另外改的不會保留'}。`);
+  $('tpNow').textContent = lines.join('\n');
+  $('tpList').innerHTML = tp.list.map((t) => `<div class="tp"><strong>${esc(t.name)}</strong><div class="btns">
+    <button class="ghost" data-tp="use" data-id="${t.id}">套用到這週</button><button class="ghost" data-tp="save" data-id="${t.id}">更新</button><button class="ghost" data-tp="del" data-id="${t.id}">刪除</button></div></div>`).join('');
+  const opts = (sel, none) => `<option value="">${esc(none)}</option>` + tp.list.map((t) => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+  $('tpPlan').hidden = !has;
+  $('tpDef').innerHTML = opts(tp.def, '不自動套用');
+  $('tpWeeks').innerHTML = Array.from({ length: AHEAD }, (_, i) => i + 1).map((i) =>
+    `<div class="f"><label for="tpw${i}">${weekLabel(i)}</label><select id="tpw${i}" data-week="${weekKey(i)}">${opts(tp.weeks[weekKey(i)], '照每週一的設定')}</select></div>`).join('');
+}
+function tplChanged() {
+  saveWeeks(tp);
+  renderTpl();
+  calNote();
+}
+$('tpAdd').addEventListener('click', () => {
+  const name = $('tpName').value.trim();
+  const dup = tp.list.some((t) => t.name === name);
+  $('tpErr').textContent = !name ? '先幫模板取個名字。' : dup ? '已經有同名的模板，要覆蓋請按它的「更新」。' : '';
+  if (!name || dup) return;
+  let id = Date.now();
+  while (tp.list.some((t) => t.id === 't' + id)) id++;
+  tp.list.push({ id: 't' + id, name, set: pick(st) });
+  $('tpName').value = '';
+  tplChanged();
+});
+$('tpList').addEventListener('click', (e) => {
+  const { tp: act, id } = e.target.dataset;
+  const t = tp.list.find((x) => x.id === id);
+  if (!t) return;
+  if (act === 'use') {
+    const saved = tp.list.some((x) => same(applyTo(st, x), st));
+    if (!saved && !confirm(`這週的設定還沒存成模板，換成「${t.name}」後會不見。要繼續嗎？`)) return;
+    st = applyTo(st, t);
+    drawSettings();
+    settingsChanged();
+  }
+  if (act === 'save') {
+    if (!confirm(`要用這週的設定覆蓋「${t.name}」嗎？`)) return;
+    t.set = pick(st);
+    tplChanged();
+  }
+  if (act === 'del') {
+    if (!confirm(`要刪除模板「${t.name}」嗎？這週的設定不會變。`)) return;
+    tp.list = tp.list.filter((x) => x !== t);
+    if (tp.def === id) tp.def = '';
+    for (const k of Object.keys(tp.weeks)) if (tp.weeks[k] === id) delete tp.weeks[k];
+    tplChanged();
+  }
+});
+$('tpPlan').addEventListener('change', (e) => {
+  const { week } = e.target.dataset;
+  if (!week) tp.def = e.target.value;
+  else if (e.target.value) tp.weeks[week] = e.target.value;
+  else delete tp.weeks[week];
+  tplChanged();
+});
+
 // 匯出到 Google 日曆
+// 這週、接下來四週、再之後（一直重複），各自的內容
+const calWeeks = () => comingWeeks(AHEAD + 2).map((w) => ({ ...w, sign: calSign(w.s, w.res) }));
+function calStale() {
+  const old = typeof st.calSig === 'string' ? { rest: st.calSig } : st.calSig;
+  return !!old.rest && calWeeks().some((w) => w.sign !== (old[w.key] || old.rest));
+}
+// 連續幾週一樣的併成一段
+function calSegs(weeks) {
+  const segs = [];
+  for (const w of weeks) {
+    const last = segs.at(-1);
+    if (last && last.sign === w.sign) continue;
+    if (last) last.end = parseKey(w.key);
+    segs.push({ ...w, start: parseKey(w.key) });
+  }
+  return segs;
+}
 function calNote() {
-  $('calOld').textContent = st.calSig && st.calSig !== calSign(st, res) ? '排程改過了，日曆裡還是舊的，要重新匯出。' : '';
+  $('calOld').textContent = calStale() ? '排程改過了，日曆裡還是舊的，要重新匯出。' : '';
 }
 $('cal').addEventListener('click', async () => {
   const name = `habit-planner-${dateKey(today())}.ics`;
-  const file = new File([makeIcs(st, res, today())], name, { type: 'text/calendar' });
+  const weeks = calWeeks();
+  const file = new File([makeIcs(calSegs(weeks), today())], name, { type: 'text/calendar' });
   $('calMsg').textContent = '';
   // 手機用分享選單（傳到雲端硬碟或寄給自己），不能分享就直接下載
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
@@ -430,7 +551,7 @@ $('cal').addEventListener('click', async () => {
     download(file, name);
     $('calMsg').textContent = '已下載行程檔。';
   }
-  st.calSig = calSign(st, res);
+  st.calSig = Object.fromEntries(weeks.map((w, i) => [i > AHEAD ? 'rest' : w.key, w.sign]));
   saveSettings(st);
   calNote();
 });
@@ -455,6 +576,8 @@ $('imp').addEventListener('change', async (e) => {
     importData(await f.text());
     st = loadSettings();
     res = plan(st);
+    tp = loadWeeks();
+    rollWeek();
     drawSettings();
     renderPreview();
     $('bkMsg').textContent = '匯入完成。';

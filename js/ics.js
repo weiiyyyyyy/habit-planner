@@ -46,23 +46,29 @@ export function calEvents(s, res) {
 // 排程有沒有變：匯出時記下來，之後拿來比對
 export const calSign = (s, res) => JSON.stringify([+s.calMin, calEvents(s, res).map((e) => [e.name, e.d, e.from, e.to])]);
 
+// segs：[{ s, res, start, end }]，每段是連續幾週同樣的排程；end 是下一段的週一，最後一段沒有 end 就一直重複。
 // from：從哪天開始（通常是今天）；now：匯出的時刻
-export function makeIcs(s, res, from, now = new Date()) {
+export function makeIcs(segs, from, now = new Date()) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const off = -from.getTimezoneOffset();
   const offs = (off < 0 ? '-' : '+') + two(Math.floor(Math.abs(off) / 60)) + two(Math.abs(off) % 60);
   const utc = now.toISOString().replace(/[-:]|\.\d+/g, ''); // 規格規定 DTSTAMP 用 UTC
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//habit-planner//ZH', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:規律',
     'BEGIN:VTIMEZONE', `TZID:${tz}`, 'BEGIN:STANDARD', 'DTSTART:19700101T000000', `TZOFFSETFROM:${offs}`, `TZOFFSETTO:${offs}`, 'END:STANDARD', 'END:VTIMEZONE'];
-  const at = (day, min) => new Date(from.getFullYear(), from.getMonth(), from.getDate() + day, 0, min);
-  for (const e of calEvents(s, res)) {
-    let day = (e.d - ((from.getDay() + 6) % 7) + 7) % 7;
-    if (at(day, e.from) < from) day += 7;
-    lines.push('BEGIN:VEVENT', `UID:${e.id}-${e.d}-${now.getTime()}@habit-planner`, `DTSTAMP:${utc}`,
-      `DTSTART;TZID=${tz}:${stamp(at(day, e.from))}`, `DTEND;TZID=${tz}:${stamp(at(day, e.to))}`,
-      'RRULE:FREQ=WEEKLY', `SUMMARY:${text(e.name)}`,
-      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${text(e.name)}`, `TRIGGER:-PT${+s.calMin}M`, 'END:VALARM', 'END:VEVENT');
-  }
+  segs.forEach(({ s, res, start, end }, i) => {
+    const base = i ? start : from;
+    const at = (day, min) => new Date(base.getFullYear(), base.getMonth(), base.getDate() + day, 0, min);
+    for (const e of calEvents(s, res)) {
+      let day = (e.d - ((base.getDay() + 6) % 7) + 7) % 7;
+      if (!i && at(day, e.from) < from) day += 7; // 週一的睡前提醒可能落在前一天，後面幾段要保留
+      const left = end ? Math.round((end - at(day, 0)) / 864e5) : 0;
+      if (end && left <= 0) continue;
+      lines.push('BEGIN:VEVENT', `UID:${e.id}-${e.d}-${i}-${now.getTime()}@habit-planner`, `DTSTAMP:${utc}`,
+        `DTSTART;TZID=${tz}:${stamp(at(day, e.from))}`, `DTEND;TZID=${tz}:${stamp(at(day, e.to))}`,
+        `RRULE:FREQ=WEEKLY${end ? `;COUNT=${Math.ceil(left / 7)}` : ''}`, `SUMMARY:${text(e.name)}`,
+        'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${text(e.name)}`, `TRIGGER:-PT${+s.calMin}M`, 'END:VALARM', 'END:VEVENT');
+    }
+  });
   lines.push('END:VCALENDAR');
   return lines.map(fold).join('\r\n') + '\r\n';
 }

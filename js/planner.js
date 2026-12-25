@@ -28,7 +28,7 @@ export const DEFAULT_SETTINGS = {
   calMin: 10,
   calBed: true,
   calFixed: false,
-  calSig: '',
+  calSig: '', // { [週一日期]: 內容, rest: 之後每週 }；舊版是一個字串，代表每週都一樣
   lunch: true,
   lab: 20,
   study: 6,
